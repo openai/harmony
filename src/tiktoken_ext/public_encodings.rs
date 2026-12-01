@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     fs::File,
-    io::{BufReader, BufWriter, Read, Write as _},
+    io::{BufReader, Read, Write as _},
     path::{Path, PathBuf},
     sync::OnceLock,
     time::{Duration, SystemTime},
@@ -501,6 +501,13 @@ fn verify_file_hash(
     Ok(computed_hash == expected_hash)
 }
 
+/// How long a download waits on any one connect, read or write. The blocking
+/// client applies it to each read of the response body, so a server that
+/// stalls fails the download instead of leaving its writer waiting. It is
+/// reqwest's default, stated here because `STALE_TEMP_FILE_AGE` relies on it.
+#[cfg(not(target_arch = "wasm32"))]
+const DOWNLOAD_IO_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Downloads a remote file to `destination`, which another process may be
 /// reading or writing at the same time. See `write_file_atomically`.
 #[cfg(not(target_arch = "wasm32"))]
@@ -509,7 +516,10 @@ fn load_remote_file(
     destination: &Path,
     expected_hash: Option<&str>,
 ) -> Result<(), RemoteVocabFileError> {
-    let client = reqwest::blocking::Client::new();
+    let client = reqwest::blocking::Client::builder()
+        .timeout(DOWNLOAD_IO_TIMEOUT)
+        .build()
+        .map_err(|e| RemoteVocabFileError::FailedToDownloadOrLoadVocabFile(Box::new(e)))?;
     let response = client
         .get(url)
         .send()
@@ -534,7 +544,9 @@ fn load_remote_file(
 /// The temporary file is created exclusively under a name no live writer
 /// holds (`create_temp_file`), and a writer killed mid-download strands its
 /// temporary file, so each download first sweeps the stale ones
-/// (`remove_stale_temp_files`).
+/// (`remove_stale_temp_files`). The sweep tells a stranded file from a live
+/// one by its modification time, so every chunk read from `source` is
+/// written to the file before the next read, however little arrives at once.
 #[cfg(not(target_arch = "wasm32"))]
 fn write_file_atomically(
     mut source: impl Read,
@@ -547,8 +559,7 @@ fn write_file_atomically(
         RemoteVocabFileError::IOError(format!("creating a temporary file for {destination:?}"), e)
     })?;
 
-    let mut write = |file: File| -> Result<(), RemoteVocabFileError> {
-        let mut dest = BufWriter::new(file);
+    let mut write = |mut file: File| -> Result<(), RemoteVocabFileError> {
         let mut hasher = Sha256::new();
         let mut buffer = [0u8; 8192];
         loop {
@@ -558,14 +569,11 @@ fn write_file_atomically(
             if bytes_read == 0 {
                 break;
             }
-            dest.write_all(&buffer[..bytes_read]).map_err(|e| {
+            file.write_all(&buffer[..bytes_read]).map_err(|e| {
                 RemoteVocabFileError::IOError(format!("writing to file {temp_path:?}"), e)
             })?;
             hasher.update(&buffer[..bytes_read]);
         }
-        let file = dest.into_inner().map_err(|e| {
-            RemoteVocabFileError::IOError(format!("flushing file {temp_path:?}"), e.into_error())
-        })?;
         file.sync_all()
             .map_err(|e| RemoteVocabFileError::IOError(format!("syncing file {temp_path:?}"), e))?;
         let computed_hash = format!("{:x}", hasher.finalize());
@@ -629,10 +637,17 @@ fn create_temp_file(destination: &Path) -> std::io::Result<(File, PathBuf)> {
     ))
 }
 
-/// A temporary download untouched for this long was stranded by a writer
-/// that died: a download writes continuously and completes in seconds.
+/// A temporary download untouched for this long has no running writer. Every
+/// read of a download fails after `DOWNLOAD_IO_TIMEOUT`, and
+/// `write_file_atomically` writes each chunk to the file before it reads the
+/// next, so a running writer touches its file at least that often. (A writer
+/// suspended for the whole period loses its file and fails at the rename.)
 #[cfg(not(target_arch = "wasm32"))]
 const STALE_TEMP_FILE_AGE: Duration = Duration::from_secs(60 * 60);
+
+// The sweep may remove a file only long after its writer must have failed.
+#[cfg(not(target_arch = "wasm32"))]
+const _: () = assert!(DOWNLOAD_IO_TIMEOUT.as_secs() * 60 <= STALE_TEMP_FILE_AGE.as_secs());
 
 /// Removes the temporary downloads of `destination` that no writer has
 /// touched for `STALE_TEMP_FILE_AGE`, as of `now`. Nothing else sweeps the
@@ -722,6 +737,35 @@ mod tests {
             let n = self.data.len().min(buf.len());
             buf[..n].copy_from_slice(&self.data[..n]);
             self.data = &self.data[n..];
+            Ok(n)
+        }
+    }
+
+    /// A reader that yields `data` a few bytes at a time, like a slow
+    /// download, and checks before each read that every byte it has yielded
+    /// so far is in the one temporary file in `dir`.
+    struct TrickleReader<'a> {
+        data: &'a [u8],
+        dir: &'a Path,
+        yielded: u64,
+    }
+
+    impl Read for TrickleReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let temp_files: Vec<String> = entries(self.dir)
+                .into_iter()
+                .filter(|name| name.ends_with(".tmp"))
+                .collect();
+            assert_eq!(temp_files.len(), 1, "{temp_files:?}");
+            let written = std::fs::metadata(self.dir.join(&temp_files[0]))
+                .unwrap()
+                .len();
+            assert_eq!(written, self.yielded, "bytes read but not yet in the file");
+
+            let n = self.data.len().min(buf.len()).min(7);
+            buf[..n].copy_from_slice(&self.data[..n]);
+            self.data = &self.data[n..];
+            self.yielded += n as u64;
             Ok(n)
         }
     }
@@ -853,6 +897,32 @@ mod tests {
         });
         assert!(complete_reads > 0, "the reader never saw a published file");
         assert_eq!(std::fs::read(&destination).unwrap(), large);
+        assert_eq!(entries(&dir), vec!["vocab".to_string()]);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn write_file_atomically_writes_each_chunk_before_reading_the_next() {
+        let dir = scratch_dir("trickle");
+        let destination = dir.join("vocab");
+        let body = b"rank data\n".repeat(64);
+
+        // The sweep judges a writer by its file's modification time, so a
+        // slow download must not sit in a buffer while its file looks stale.
+        let source = TrickleReader {
+            data: &body,
+            dir: &dir,
+            yielded: 0,
+        };
+        write_file_atomically(
+            source,
+            &destination,
+            "test://vocab",
+            Some(&sha256_hex(&body)),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), body);
         assert_eq!(entries(&dir), vec!["vocab".to_string()]);
 
         std::fs::remove_dir_all(&dir).unwrap();

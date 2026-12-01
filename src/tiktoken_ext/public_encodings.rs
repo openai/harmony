@@ -589,17 +589,15 @@ fn write_file_atomically(
     result
 }
 
-/// How many temporary names a download tries before giving up.
-#[cfg(not(target_arch = "wasm32"))]
-const TEMP_FILE_ATTEMPTS: u32 = 16;
-
 /// The temporary names a download of `destination` may use, in its
-/// directory: `<name>.<pid>.<n>.tmp`. The process id keeps concurrent
-/// processes apart and `n` keeps concurrent downloads in one process apart.
+/// directory: `<name>.<pid>.<n>.tmp` for `n` from 0 up. The process id keeps
+/// concurrent processes apart and `n` keeps concurrent downloads in one
+/// process apart. The names do not run out, however many downloads of one
+/// file a process runs at once.
 #[cfg(not(target_arch = "wasm32"))]
 fn temp_file_candidates(destination: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     let name = destination.file_name().map(|name| name.to_os_string());
-    (0..TEMP_FILE_ATTEMPTS).filter_map(move |n| {
+    (0u64..).map_while(move |n| {
         let mut temp_name = name.clone()?;
         temp_name.push(format!(".{}.{n}.tmp", std::process::id()));
         Some(destination.with_file_name(temp_name))
@@ -614,10 +612,6 @@ fn temp_file_candidates(destination: &Path) -> impl Iterator<Item = PathBuf> + '
 /// `remove_stale_temp_files`.
 #[cfg(not(target_arch = "wasm32"))]
 fn create_temp_file(destination: &Path) -> std::io::Result<(File, PathBuf)> {
-    let mut taken = std::io::Error::new(
-        std::io::ErrorKind::InvalidInput,
-        format!("no file name to derive a temporary name from in {destination:?}"),
-    );
     for temp_path in temp_file_candidates(destination) {
         match File::options()
             .write(true)
@@ -625,11 +619,14 @@ fn create_temp_file(destination: &Path) -> std::io::Result<(File, PathBuf)> {
             .open(&temp_path)
         {
             Ok(file) => return Ok((file, temp_path)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => taken = e,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
     }
-    Err(taken)
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        format!("no file name to derive a temporary name from in {destination:?}"),
+    ))
 }
 
 /// A temporary download untouched for this long was stranded by a writer
@@ -888,6 +885,28 @@ mod tests {
         ];
         expected.sort();
         assert_eq!(entries(&dir), expected);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn write_file_atomically_finds_a_free_temp_name_however_many_are_taken() {
+        let dir = scratch_dir("many");
+        let destination = dir.join("vocab");
+        // A process can run more downloads of one file at once than any fixed
+        // number of names: each of these names is held by one of them.
+        let taken: Vec<PathBuf> = temp_file_candidates(&destination).take(100).collect();
+        for path in &taken {
+            std::fs::write(path, b"partial").unwrap();
+        }
+
+        let body = b"rank data\n".repeat(16);
+        write_file_atomically(&body[..], &destination, "test://vocab", None).unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), body);
+        for path in &taken {
+            assert_eq!(std::fs::read(path).unwrap(), b"partial");
+        }
+        assert_eq!(entries(&dir).len(), taken.len() + 1);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

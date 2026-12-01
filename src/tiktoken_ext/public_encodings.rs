@@ -619,7 +619,11 @@ fn create_temp_file(destination: &Path) -> std::io::Result<(File, PathBuf)> {
         format!("no file name to derive a temporary name from in {destination:?}"),
     );
     for temp_path in temp_file_candidates(destination) {
-        match File::options().write(true).create_new(true).open(&temp_path) {
+        match File::options()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+        {
             Ok(file) => return Ok((file, temp_path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => taken = e,
             Err(e) => return Err(e),
@@ -873,7 +877,10 @@ mod tests {
         write_file_atomically(&body[..], &destination, "test://vocab", None).unwrap();
         assert_eq!(std::fs::read(&destination).unwrap(), body);
         assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
-        assert!(std::fs::symlink_metadata(&taken).unwrap().file_type().is_symlink());
+        assert!(std::fs::symlink_metadata(&taken)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         let mut expected = vec![
             taken.file_name().unwrap().to_str().unwrap().to_string(),
             "victim".to_string(),

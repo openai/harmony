@@ -710,7 +710,8 @@ impl HarmonyEncoding {
                         if let Some(arr) = enum_vals.as_array() {
                             let enums: Vec<String> = arr
                                 .iter()
-                                .filter_map(|v| v.as_str().map(|s| format!("\"{s}\"")))
+                                .filter(|v| v.is_string())
+                                .map(ToString::to_string)
                                 .collect();
                             if !enums.is_empty() {
                                 return enums.join(" | ");

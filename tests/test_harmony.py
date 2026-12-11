@@ -555,6 +555,33 @@ def test_render_functions_with_parameters():
     assert encoding.decode_utf8(tokens) == expected_output
 
 
+def test_render_function_string_enum_escapes_values():
+    encoding = load_harmony_encoding(HarmonyEncodingName.HARMONY_GPT_OSS)
+    dev = DeveloperContent.new().with_function_tools(
+        [
+            ToolDescription.new(
+                "set_label",
+                "Set the label.",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "label": {
+                            "type": "string",
+                            "enum": ['6" ruler', "front\\back", "line\nbreak"],
+                        },
+                    },
+                    "required": ["label"],
+                },
+            )
+        ]
+    )
+    message = Message.from_role_and_content(Role.DEVELOPER, dev)
+
+    rendered = encoding.decode_utf8(encoding.render(message))
+
+    assert r'label: "6\" ruler" | "front\\back" | "line\nbreak",' in rendered
+
+
 def test_no_tools():
     encoding = load_harmony_encoding(HarmonyEncodingName.HARMONY_GPT_OSS)
     expected_output = (

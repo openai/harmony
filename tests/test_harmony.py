@@ -1191,8 +1191,7 @@ def test_streamable_parser_invalid_utf8_decoding_multi_byte_token_no_eos_marker(
         encoding.decode_utf8(invalid_token_sequence)
 
     prefix_tokens = encoding.encode("<|start|>assistant<|message|>", allowed_special="all")
-    suffix_tokens = encoding.encode(" story")
-    tokens = prefix_tokens + invalid_token_sequence + suffix_tokens
+    tokens = prefix_tokens + invalid_token_sequence
     parser = StreamableParser(encoding, None)
 
     content_deltas = []
@@ -1202,16 +1201,16 @@ def test_streamable_parser_invalid_utf8_decoding_multi_byte_token_no_eos_marker(
             content_deltas.append(parser.last_content_delta)
 
     # No EOS, so no full message, but make sure we have the current content
-    assert parser.current_content == " \uFFFD interesting story"
+    assert parser.current_content == " \uFFFD interesting"
 
     # Ensure all the deltas combine to form our expected content
-    assert "".join(content_deltas) == " \uFFFD interesting story"
+    assert "".join(content_deltas) == " \uFFFD interesting"
 
     # Confirm we can keep accumulating content delta and content
-    one_more_token = encoding.encode("Y")[0]
+    one_more_token = encoding.encode(" story")[0]
     parser.process(one_more_token)
-    assert parser.last_content_delta == "Y"
-    assert parser.current_content == " \uFFFD interesting storyY"
+    assert parser.last_content_delta == " story"
+    assert parser.current_content == " \uFFFD interesting story"
 
 
 def test_streamable_parser_tricky_utf8_decoding():

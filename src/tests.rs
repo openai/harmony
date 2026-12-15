@@ -814,11 +814,17 @@ fn test_streamable_parser_flushes_partial_bytes_on_eos() {
     for token in tokens {
         parser.process(token).unwrap();
     }
+    assert_eq!(parser.current_content().unwrap(), " \u{FFFD}Hi");
+    assert_eq!(
+        parser.last_content_delta().unwrap().as_deref(),
+        Some("\u{FFFD}Hi")
+    );
+    parser.process(9552).unwrap();
     parser.process_eos().unwrap();
 
     let messages = parser.messages();
     assert_eq!(messages.len(), 1, "expected a single message after EOS");
-    let expected = Message::from_role_and_content(Role::Assistant, " \u{FFFD}Hi");
+    let expected = Message::from_role_and_content(Role::Assistant, " \u{FFFD}Hi \u{FFFD}");
     assert_eq!(messages[0], expected);
     assert_eq!(parser.last_content_delta().unwrap(), None);
     assert_eq!(parser.current_content().unwrap(), "");

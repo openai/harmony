@@ -1113,7 +1113,31 @@ impl StreamableParser {
         })
     }
 
-    /// Consume a single token and update the internal state.
+    fn decode_content_delta(bytes: &mut Vec<u8>) -> anyhow::Result<Option<String>> {
+        let mut delta = String::new();
+        let mut consumed = 0;
+        while consumed < bytes.len() {
+            let remaining = &bytes[consumed..];
+            match std::str::from_utf8(remaining) {
+                Ok(text) => {
+                    delta.push_str(text);
+                    consumed = bytes.len();
+                }
+                Err(err) => {
+                    let valid_len = err.valid_up_to();
+                    delta.push_str(std::str::from_utf8(&remaining[..valid_len])?);
+                    consumed += valid_len;
+                    // Only an incomplete trailing sequence needs another token.
+                    let Some(len) = err.error_len() else { break };
+                    delta.push_str(REPLACEMENT);
+                    consumed += len;
+                }
+            }
+        }
+        bytes.drain(..consumed);
+        Ok((!delta.is_empty()).then_some(delta))
+    }
+
     /// Consume a single token and update the internal state.
     fn process_next(&mut self, token: Option<Rank>) -> anyhow::Result<&mut Self> {
         if let Some(token) = token {
@@ -1221,51 +1245,11 @@ impl StreamableParser {
                             .decode_bytes(&self.undecoded_tokens)
                         {
                             Ok(decoded_bytes) => {
-                                self.undecoded_bytes.extend(decoded_bytes.iter().copied());
-                                match String::from_utf8(self.undecoded_bytes.clone()) {
-                                    Ok(decoded_str) => {
-                                        self.encoding
-                                            .render_text_into(&decoded_str, content_tokens)?;
-                                        self.last_content_delta = Some(decoded_str);
-                                        self.undecoded_bytes.clear();
-                                    }
-                                    Err(e) => {
-                                        let utf8_error = e.utf8_error();
-                                        let decoded_bytes = e.into_bytes();
-
-                                        let valid_len = utf8_error.valid_up_to();
-
-                                        let mut content_delta = String::new();
-                                        if valid_len > 0 {
-                                            let valid_str = String::from_utf8(
-                                                decoded_bytes[..valid_len].to_vec(),
-                                            )
-                                            .unwrap();
-                                            self.encoding
-                                                .render_text_into(&valid_str, content_tokens)?;
-                                            content_delta.push_str(&valid_str);
-                                            self.undecoded_bytes.drain(..valid_len);
-                                        }
-
-                                        match utf8_error.error_len() {
-                                            Some(error_len) => {
-                                                self.encoding.render_text_into(
-                                                    REPLACEMENT,
-                                                    content_tokens,
-                                                )?;
-                                                content_delta.push_str(REPLACEMENT);
-                                                self.undecoded_bytes.drain(..error_len);
-                                            }
-                                            None => {
-                                                // waiting on next byte in our utf-8 sequence
-                                                self.last_content_delta = None;
-                                            }
-                                        }
-
-                                        if !content_delta.is_empty() {
-                                            self.last_content_delta = Some(content_delta);
-                                        }
-                                    }
+                                self.undecoded_bytes.extend(decoded_bytes);
+                                self.last_content_delta =
+                                    Self::decode_content_delta(&mut self.undecoded_bytes)?;
+                                if let Some(delta) = &self.last_content_delta {
+                                    self.encoding.render_text_into(delta, content_tokens)?;
                                 }
                                 self.undecoded_tokens.clear();
                             }

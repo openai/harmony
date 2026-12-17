@@ -245,7 +245,13 @@ class SystemContent(Content):
 
     @classmethod
     def from_dict(cls, raw: dict) -> "SystemContent":
-        return cls(**raw)
+        # Rust decodes missing optional fields as None. Constructor defaults
+        # are for new messages, not for reading existing ones.
+        fields = dict.fromkeys(
+            ("model_identity", "reasoning_effort", "knowledge_cutoff", "channel_config")
+        )
+        fields.update(raw)
+        return cls(**fields)
 
 
 class DeveloperContent(Content):
@@ -379,7 +385,7 @@ class Message(BaseModel):
             if raw.get("type") == "text":
                 contents.append(TextContent(**raw))
             elif raw.get("type") == "system_content":
-                contents.append(SystemContent(**raw))
+                contents.append(SystemContent.from_dict(raw))
             elif raw.get("type") == "developer_content":
                 contents.append(DeveloperContent(**raw))
             else:  # pragma: no cover – unknown variant

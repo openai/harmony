@@ -91,10 +91,17 @@ convo = Conversation.from_messages([
     ),
     Message.from_role_and_content(Role.USER, "Arrr, how be you?"),
 ])
-tokens = enc.render_conversation_for_completion(convo, Role.ASSISTANT)
-print(tokens)
-# Later, after the model responded …
-parsed = enc.parse_messages_from_completion_tokens(tokens, role=Role.ASSISTANT)
+prompt_tokens = enc.render_conversation_for_completion(convo, Role.ASSISTANT)
+print(prompt_tokens)
+
+# Pass prompt_tokens to the model. Parse only newly generated tokens, not the prompt.
+# Simulate the generated continuation here so this example runs without a model.
+completion_tokens = enc.encode(
+    "<|channel|>final<|message|>Fair winds!<|return|>", allowed_special="all"
+)
+parsed = enc.parse_messages_from_completion_tokens(
+    completion_tokens, role=Role.ASSISTANT
+)
 print(parsed)
 ```
 

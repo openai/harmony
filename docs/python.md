@@ -127,8 +127,7 @@ from openai_harmony import *
 
 ## Usage Examples
 
-Create a conversation with a system and user message, render it to tokens and
-parse them back again:
+Render a conversation as a prompt, then parse a simulated model completion:
 
 ```python
 from openai_harmony import (
@@ -149,12 +148,17 @@ convo = Conversation.from_messages([system, user])
 
 # Render to tokens using the OSS encoding
 enc = load_harmony_encoding(HarmonyEncodingName.HARMONY_GPT_OSS)
-tokens = enc.render_conversation_for_completion(convo, Role.ASSISTANT)
-print(tokens)
+prompt_tokens = enc.render_conversation_for_completion(convo, Role.ASSISTANT)
+print(enc.decode_utf8(prompt_tokens))
 
-# Decode and roundtrip
-print(enc.decode_utf8(tokens))
-parsed = enc.parse_messages_from_completion_tokens(tokens, role=Role.ASSISTANT)
+# In an inference loop, supply prompt_tokens and keep only the newly generated
+# token IDs. This example simulates those IDs without calling a model.
+completion_tokens = enc.encode(
+    "<|channel|>final<|message|>2 + 2 = 4.<|return|>", allowed_special="all"
+)
+parsed = enc.parse_messages_from_completion_tokens(
+    completion_tokens, role=Role.ASSISTANT
+)
 for m in parsed:
     print(m)
 ```
@@ -174,8 +178,9 @@ In typical code you would wrap encoding operations in a `try`/`except` block:
 
 ```python
 try:
-    tokens = enc.render_conversation_for_completion(convo, Role.ASSISTANT)
-    parsed = enc.parse_messages_from_completion_tokens(tokens, Role.ASSISTANT)
+    parsed = enc.parse_messages_from_completion_tokens(
+        completion_tokens, role=Role.ASSISTANT
+    )
 except RuntimeError as err:
     print(f"Failed to handle conversation: {err}")
 ```

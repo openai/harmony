@@ -886,3 +886,47 @@ fn test_parse_completion_with_invalid_content_token_errors_on_eos() {
             .with_channel("analysis");
     assert_eq!(parsed_message, &expected_message);
 }
+
+#[test]
+fn test_render_function_quoted_property_names() {
+    let encoding = load_harmony_encoding(HarmonyEncodingName::HarmonyGptOss).unwrap();
+    let tool = ToolDescription::new(
+        "request",
+        "Send a request.",
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "content-type": {"type": "string"},
+                "request id": {"type": "string"},
+                "123abc": {"type": "string"},
+                "fast-mode": {"oneOf": [{"type": "string"}, {"type": "number"}]},
+                "": {"type": "boolean"},
+                "label\"value": {"type": "string"},
+                "__proto__": {"type": "number"},
+                "user_id": {"type": "string"}
+            },
+            "required": ["content-type", "__proto__"]
+        })),
+    );
+    let dev = DeveloperContent::new().with_function_tools(vec![tool]);
+    let convo = Conversation::from_messages([Message::from_role_and_content(Role::Developer, dev)]);
+    let tokens = encoding
+        .render_conversation_for_completion(&convo, Role::Assistant, None)
+        .unwrap();
+    let rendered = encoding.tokenizer.decode_utf8(&tokens).unwrap();
+    for expected in [
+        r#""content-type": string,"#,
+        r#""request id"?: string,"#,
+        r#""123abc"?: string,"#,
+        "\"fast-mode\"?:\n",
+        r#"""?: boolean,"#,
+        r#""label\"value"?: string,"#,
+        "__proto__: number,",
+        "user_id?: string,",
+    ] {
+        assert!(
+            rendered.contains(expected),
+            "missing {expected:?}: {rendered}"
+        );
+    }
+}

@@ -724,7 +724,34 @@ impl HarmonyEncoding {
                 "boolean" => "boolean".to_string(),
                 "array" => {
                     if let Some(items) = schema.get("items") {
-                        format!("{}[]", Self::json_schema_to_typescript(items, indent))
+                        let item_type = Self::json_schema_to_typescript(items, indent);
+                        let multiple_strings = |value: Option<&serde_json::Value>| {
+                            value
+                                .and_then(serde_json::Value::as_array)
+                                .is_some_and(|values| {
+                                    values
+                                        .iter()
+                                        .filter(|value| value.is_string())
+                                        .nth(1)
+                                        .is_some()
+                                })
+                        };
+                        if items
+                            .get("oneOf")
+                            .and_then(serde_json::Value::as_array)
+                            .is_some_and(|variants| !variants.is_empty())
+                        {
+                            // The last variant can end in a line comment.
+                            format!("({item_type}\n{indent})[]")
+                        } else if multiple_strings(items.get("type"))
+                            || (items.get("type").and_then(serde_json::Value::as_str)
+                                == Some("string")
+                                && multiple_strings(items.get("enum")))
+                        {
+                            format!("({item_type})[]")
+                        } else {
+                            format!("{item_type}[]")
+                        }
                     } else {
                         "Array<any>".to_string()
                     }

@@ -391,6 +391,51 @@ fn test_render_functions_with_parameters() {
 }
 
 #[test]
+fn test_render_function_array_item_unions() {
+    let encoding = load_harmony_encoding(HarmonyEncodingName::HarmonyGptOss).unwrap();
+    let choices = json!({"type": "string", "enum": ["alpha", "beta"]});
+    let array = |items| json!({"type": "array", "items": items});
+    let tool = ToolDescription::new(
+        "choose",
+        "Choose a value.",
+        Some(json!({
+            "type": "object",
+            "properties": {
+                "enum_list": array(choices.clone()),
+                "nested_enum_list": array(array(choices.clone())),
+                "choice_list": array(json!({"oneOf": [
+                    {"type": "string"}, {"type": "number", "description": "numeric"}
+                ]})),
+                "type_list": array(json!({"type": ["string", "number"]})),
+                "string_list": array(json!({"type": "string"})),
+                "pipe_literal_list": array(json!({"type": "string", "enum": ["one|two"]})),
+                "bare_enum": choices,
+            }
+        })),
+    );
+    let dev = DeveloperContent::new().with_function_tools(vec![tool]);
+    let convo = Conversation::from_messages([Message::from_role_and_content(Role::Developer, dev)]);
+    let tokens = encoding
+        .render_conversation_for_completion(&convo, Role::Assistant, None)
+        .unwrap();
+    let rendered = encoding.tokenizer.decode_utf8(&tokens).unwrap();
+    for expected in [
+        "enum_list?: (\"alpha\" | \"beta\")[],",
+        "nested_enum_list?: (\"alpha\" | \"beta\")[][],",
+        "choice_list?: (\n     | string\n     | number // numeric\n    )[],",
+        "type_list?: (string | number)[],",
+        "string_list?: string[],",
+        "pipe_literal_list?: \"one|two\"[],",
+        "bare_enum?: \"alpha\" | \"beta\",",
+    ] {
+        assert!(
+            rendered.contains(expected),
+            "missing {expected:?}: {rendered}"
+        );
+    }
+}
+
+#[test]
 fn test_browser_and_python_tool() {
     let encoding = load_harmony_encoding(HarmonyEncodingName::HarmonyGptOss).unwrap();
     let expected_output = load_test_data("../test-data/test_browser_and_python_tool.txt");

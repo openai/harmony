@@ -503,6 +503,20 @@ impl HarmonyEncoding {
                                 }
                             }
                             for (key, val) in props_map {
+                                let mut chars = key.bytes();
+                                let plain_identifier = chars.next().is_some_and(|b| {
+                                    b.is_ascii_alphabetic() || b == b'_' || b == b'$'
+                                }) && chars.all(|b| {
+                                    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+                                });
+                                let rendered_key = if plain_identifier {
+                                    std::borrow::Cow::Borrowed(key.as_str())
+                                } else {
+                                    std::borrow::Cow::Owned(
+                                        serde_json::to_string(key)
+                                            .expect("a string is JSON serializable"),
+                                    )
+                                };
                                 // Render title, description, and examples as comments
                                 if let Some(title) = val.get("title") {
                                     if let Some(title_str) = title.as_str() {
@@ -590,7 +604,7 @@ impl HarmonyEncoding {
                                         out.push_str(&format!(
                                             "{}{}{}:\n",
                                             indent,
-                                            key,
+                                            rendered_key,
                                             if required.contains(key.as_str()) {
                                                 ""
                                             } else {
@@ -660,7 +674,7 @@ impl HarmonyEncoding {
                                 out.push_str(&format!(
                                     "{}{}{}: ",
                                     indent,
-                                    key,
+                                    rendered_key,
                                     if required.contains(key.as_str()) {
                                         ""
                                     } else {

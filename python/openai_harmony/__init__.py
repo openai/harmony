@@ -64,6 +64,7 @@ except ModuleNotFoundError:  # pragma: no cover – raised during type-checking
     _HarmonyError = RuntimeError
 
 
+@functools.lru_cache(maxsize=128)
 def _special_token_regex(tokens: frozenset[str]) -> Pattern[str]:
     inner = "|".join(re.escape(token) for token in tokens)
     return re.compile(f"({inner})")

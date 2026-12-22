@@ -896,6 +896,24 @@ def test_encode_allowed_special():
     ]
 
 
+def test_special_token_regex_reuses_patterns():
+    import re
+    from unittest.mock import patch
+
+    from openai_harmony import _special_token_regex
+
+    tokens = frozenset({"<|test_token_a|>", "<|test_token_b|>"})
+    _special_token_regex(tokens)
+
+    with patch("openai_harmony.re.escape", wraps=re.escape) as escape:
+        _special_token_regex(tokens)
+        escape.assert_not_called()
+
+    assert not _special_token_regex(frozenset({"<|test_token_b|>"})).search(
+        "<|test_token_a|>"
+    )
+
+
 def test_is_special_token():
     encoding = load_harmony_encoding(HarmonyEncodingName.HARMONY_GPT_OSS)
 

@@ -886,3 +886,62 @@ fn test_parse_completion_with_invalid_content_token_errors_on_eos() {
             .with_channel("analysis");
     assert_eq!(parsed_message, &expected_message);
 }
+
+#[test]
+fn test_render_nullable_object_with_nested_null_text() {
+    let encoding = load_harmony_encoding(HarmonyEncodingName::HarmonyGptOss).unwrap();
+    let render = |parameters| {
+        let tool = ToolDescription::new("lookup", "Look up data.", Some(parameters));
+        let dev = DeveloperContent::new().with_function_tools(vec![tool]);
+        let convo =
+            Conversation::from_messages([Message::from_role_and_content(Role::Developer, dev)]);
+        let tokens = encoding
+            .render_conversation_for_completion(&convo, Role::Assistant, None)
+            .unwrap();
+        encoding.tokenizer.decode_utf8(&tokens).unwrap()
+    };
+    let examples = [
+        (
+            "plain",
+            json!({"type":"object","nullable":true,"properties":{"count":{"type":"number"}}}),
+        ),
+        (
+            "property name",
+            json!({"type":"object","nullable":true,"properties":{"null_count":{"type":"number"}}}),
+        ),
+        (
+            "nested value",
+            json!({"type":"object","nullable":true,"properties":{"value":{"type":"string","nullable":true}}}),
+        ),
+        (
+            "description",
+            json!({"type":"object","nullable":true,"properties":{"count":{"type":"number","description":"Number of null values"}}}),
+        ),
+        (
+            "not nullable",
+            json!({"type":"object","nullable":false,"properties":{"null_count":{"type":"number"}}}),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (label, example) in examples {
+        let expected = example["nullable"] == true;
+        let schemas = [
+            (
+                "property",
+                json!({"type":"object","properties":{"arg":example.clone()}}),
+            ),
+            (
+                "property oneOf",
+                json!({"type":"object","properties":{"arg":{"oneOf":[example.clone(),{"type":"boolean"}]}}}),
+            ),
+            ("root oneOf", json!({"oneOf":[example,{"type":"boolean"}]})),
+        ];
+        for (context, params) in schemas {
+            let rendered = render(params);
+            if rendered.contains("} | null") != expected {
+                failures.push(format!("{label}/{context}: {rendered}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

@@ -413,6 +413,18 @@ impl HarmonyEncoding {
                 .is_some_and(|arr| !arr.is_empty())
         }
 
+        // An object is not itself nullable just because a nested field,
+        // comment, or property name contains the word "null".
+        fn needs_nullable_arm(schema: &serde_json::Value, rendered: &str) -> bool {
+            schema
+                .get("nullable")
+                .and_then(|n| n.as_bool())
+                .unwrap_or(false)
+                && ((schema.get("type").and_then(|t| t.as_str()) == Some("object")
+                    && schema.get("oneOf").is_none())
+                    || !rendered.contains("null"))
+        }
+
         // Handle oneOf at the top level
         if let Some(one_of) = schema.get("oneOf") {
             if let Some(arr) = one_of.as_array() {
@@ -429,12 +441,7 @@ impl HarmonyEncoding {
                     let type_str =
                         Self::json_schema_to_typescript(variant, &format!("{indent}   "));
                     let mut type_str = type_str;
-                    if variant
-                        .get("nullable")
-                        .and_then(|n| n.as_bool())
-                        .unwrap_or(false)
-                        && !type_str.contains("null")
-                    {
+                    if needs_nullable_arm(variant, &type_str) {
                         type_str = format!("{type_str} | null");
                     }
                     out.push_str(&type_str);
@@ -606,12 +613,7 @@ impl HarmonyEncoding {
                                             );
                                             // Handle nullable in variant
                                             let mut type_str = type_str;
-                                            if variant
-                                                .get("nullable")
-                                                .and_then(|n| n.as_bool())
-                                                .unwrap_or(false)
-                                                && !type_str.contains("null")
-                                            {
+                                            if needs_nullable_arm(variant, &type_str) {
                                                 type_str = format!("{type_str} | null");
                                             }
                                             out.push_str(&type_str);
@@ -670,12 +672,7 @@ impl HarmonyEncoding {
                                 // Handle nullable
                                 let mut type_str =
                                     Self::json_schema_to_typescript(val, &format!("{indent}    "));
-                                if val
-                                    .get("nullable")
-                                    .and_then(|n| n.as_bool())
-                                    .unwrap_or(false)
-                                    && !type_str.contains("null")
-                                {
+                                if needs_nullable_arm(val, &type_str) {
                                     type_str = format!("{type_str} | null");
                                 }
                                 out.push_str(&type_str);

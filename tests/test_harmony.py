@@ -1244,3 +1244,59 @@ def test_streamable_parser_tricky_utf8_decoding():
 
     # Ensure if we're accumulating content deltas we still get the full utf-8 text
     assert "".join(content_deltas) == tricky_utf8_text
+
+
+@pytest.mark.parametrize(
+    "example",
+    [
+        {
+            "type": "object",
+            "nullable": True,
+            "properties": {"count": {"type": "number"}},
+        },
+        {
+            "type": "object",
+            "nullable": True,
+            "properties": {"null_count": {"type": "number"}},
+        },
+        {
+            "type": "object",
+            "nullable": True,
+            "properties": {"value": {"type": "string", "nullable": True}},
+        },
+        {
+            "type": "object",
+            "nullable": True,
+            "properties": {
+                "count": {"type": "number", "description": "Number of null values"}
+            },
+        },
+        {
+            "type": "object",
+            "nullable": False,
+            "properties": {"null_count": {"type": "number"}},
+        },
+    ],
+)
+@pytest.mark.parametrize("context", ["property", "property_one_of", "root_one_of"])
+def test_render_nullable_object_with_nested_null_text(example, context):
+    encoding = load_harmony_encoding(HarmonyEncodingName.HARMONY_GPT_OSS)
+    if context == "property":
+        parameters = {"type": "object", "properties": {"arg": example}}
+    elif context == "property_one_of":
+        parameters = {
+            "type": "object",
+            "properties": {"arg": {"oneOf": [example, {"type": "boolean"}]}},
+        }
+    else:
+        parameters = {"oneOf": [example, {"type": "boolean"}]}
+    dev = DeveloperContent.new().with_function_tools(
+        [ToolDescription.new("lookup", "Look up data.", parameters=parameters)]
+    )
+    convo = Conversation.from_messages(
+        [Message.from_role_and_content(Role.DEVELOPER, dev)]
+    )
+    rendered = encoding.decode_utf8(
+        encoding.render_conversation_for_completion(convo, Role.ASSISTANT)
+    )
+    assert ("} | null" in rendered) == example["nullable"]

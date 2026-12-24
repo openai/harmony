@@ -165,7 +165,7 @@ through thin [`pyo3`](https://pyo3.rs/) bindings.
 #### Prerequisites
 
 - Rust tool-chain (stable) – <https://rustup.rs>
-- Python ≥ 3.8 + virtualenv/venv
+- Python ≥ 3.9 + virtualenv/venv
 - [`maturin`](https://github.com/PyO3/maturin) – build tool for PyO3 projects
 
 #### 1. Clone & bootstrap

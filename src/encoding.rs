@@ -722,6 +722,7 @@ impl HarmonyEncoding {
                 "number" => "number".to_string(),
                 "integer" => "number".to_string(),
                 "boolean" => "boolean".to_string(),
+                "null" => "null".to_string(),
                 "array" => {
                     if let Some(items) = schema.get("items") {
                         let item_type = Self::json_schema_to_typescript(items, indent);

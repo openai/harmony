@@ -407,6 +407,11 @@ fn test_render_function_array_item_unions() {
                     {"type": "string"}, {"type": "number", "description": "numeric"}
                 ]})),
                 "type_list": array(json!({"type": ["string", "number"]})),
+                "nullable_type_list": array(json!({"type": ["string", "null"]})),
+                "null_value": json!({"type": "null"}),
+                "nullable_oneof_list": array(json!({"oneOf": [
+                    {"type": "string"}, {"type": "null"}
+                ]})),
                 "string_list": array(json!({"type": "string"})),
                 "pipe_literal_list": array(json!({"type": "string", "enum": ["one|two"]})),
                 "bare_enum": choices,
@@ -424,6 +429,9 @@ fn test_render_function_array_item_unions() {
         "nested_enum_list?: (\"alpha\" | \"beta\")[][],",
         "choice_list?: (\n     | string\n     | number // numeric\n    )[],",
         "type_list?: (string | number)[],",
+        "nullable_type_list?: (string | null)[],",
+        "null_value?: null,",
+        "nullable_oneof_list?: (\n     | string\n     | null\n    )[],",
         "string_list?: string[],",
         "pipe_literal_list?: \"one|two\"[],",
         "bare_enum?: \"alpha\" | \"beta\",",

@@ -9,9 +9,11 @@ to the canonical Rust implementation.
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import List
+from unittest.mock import PropertyMock, patch
 
 # Ensure that the project root is on *sys.path* so that ``import harmony``
 # picks up the local Python package during test execution (pytest changes the
@@ -32,6 +34,7 @@ from openai_harmony import (  # noqa: E402
     RenderConversationConfig,
     Role,
     StreamableParser,
+    StreamState,
     SystemContent,
     ToolDescription,
     load_harmony_encoding,
@@ -940,6 +943,42 @@ def test_tool_response_parsing():
     messages = encoding.parse_messages_from_completion_tokens(output_tokens, None)
     assert len(messages) == 1
     assert encoding.decode_utf8(output_tokens) == text_tokens
+
+
+def test_streamable_parser_state_matches_snapshot():
+    encoding = load_harmony_encoding(HarmonyEncodingName.HARMONY_GPT_OSS)
+    parser = StreamableParser(encoding, None)
+    message = Message.from_role_and_content(Role.ASSISTANT, "Hello!").with_channel("final")
+    seen = {parser.state}
+    assert parser.state.value == parser.state_data["state"]
+    for token in encoding.render(message):
+        parser.process(token)
+        assert parser.state.value == parser.state_data["state"]
+        seen.add(parser.state)
+    assert seen == set(StreamState)
+
+
+@pytest.mark.parametrize("state", list(StreamState))
+def test_streamable_parser_state_does_not_read_snapshot(state):
+    encoding = load_harmony_encoding(HarmonyEncodingName.HARMONY_GPT_OSS)
+    parser = StreamableParser(encoding, None)
+    payload = {"state": state.value}
+    if state == StreamState.HEADER:
+        payload["header_tokens"] = [1, 2]
+    elif state == StreamState.CONTENT:
+        payload["content_tokens"] = [3, 4]
+
+    with patch.object(parser, "_inner") as inner:
+        name = PropertyMock(return_value=state.value)
+        snapshot = PropertyMock(return_value=json.dumps(payload))
+        type(inner).state_name = name
+        type(inner).state = snapshot
+
+        assert parser.state is state
+        snapshot.assert_not_called()
+        name.assert_called_once_with()
+        assert parser.state_data == payload
+        snapshot.assert_called_once_with()
 
 
 def test_streamable_parser():

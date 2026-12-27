@@ -674,8 +674,7 @@ class StreamableParser:
 
     @property
     def state(self) -> StreamState:
-        data = self.state_data
-        return StreamState(data["state"])
+        return StreamState(self._inner.state_name)
 
     @property
     def current_recipient(self) -> Optional[str]:

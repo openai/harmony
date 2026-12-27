@@ -374,6 +374,11 @@ impl PyStreamableParser {
     }
 
     #[getter]
+    fn state_name(&self) -> &'static str {
+        self.inner.state_name()
+    }
+
+    #[getter]
     fn state(&self) -> PyResult<String> {
         self.inner
             .state_json()

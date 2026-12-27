@@ -1542,6 +1542,15 @@ impl StreamableParser {
         &self.tokens
     }
 
+    /// Name of the current state, without serializing its tokens.
+    pub fn state_name(&self) -> &'static str {
+        match &self.state {
+            StreamState::ExpectStart => "ExpectStart",
+            StreamState::Header { .. } => "Header",
+            StreamState::Content { .. } => "Content",
+        }
+    }
+
     /// Expose the current state as a JSON string for Python interop.
     pub fn state_json(&self) -> anyhow::Result<String> {
         #[derive(serde::Serialize)]
